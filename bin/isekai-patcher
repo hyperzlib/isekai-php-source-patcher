@@ -1,0 +1,92 @@
+#!/usr/bin/env php
+<?php
+use Isekai\Patcher\PatchManager;
+
+require $_composer_autoload_path ?? dirname(__DIR__) . '/vendor/autoload.php';
+
+$args = array_slice($argv, 1);
+$outputJson = in_array('--json', $args, true);
+
+try {
+    $config = 'isekai-patcher.php';
+    $pos = $flags = [];
+
+    while ($args) {
+        $arg = array_shift($args);
+        if ($arg === '--package')
+            $package = array_shift($args) ?? throw new InvalidArgumentException('Missing package');
+        elseif (str_starts_with($arg, '--package='))
+            $package = substr($arg, 10);
+        elseif ($arg === '--config')
+            $config = array_shift($args) ?? throw new InvalidArgumentException('Missing config');
+        elseif (str_starts_with($arg, '--config='))
+            $config = substr($arg, 9);
+        elseif (in_array($arg, ['--json', '--dry-run', '--diff', '--all', '--force', '--fast', '--full'], true))
+            $flags[$arg] = true;
+        elseif (str_starts_with($arg, '-'))
+            throw new InvalidArgumentException("Unknown option $arg");
+        else
+            $pos[] = $arg;
+    }
+
+    $command = $pos[0] ?? '';
+
+    if ($command !== 'compile' && (isset($flags['--dry-run']) || isset($flags['--diff']))) {
+        throw new InvalidArgumentException('Use compile --dry-run --diff');
+    }
+
+    if (count($pos) > 1 + (int) ($command === 'revert' && !isset($flags['--all']))) {
+        throw new InvalidArgumentException('Unexpected arguments');
+    }
+
+    if (isset($flags['--full'], $flags['--fast'])) {
+        throw new InvalidArgumentException('Conflicting modes. Specify one of full or fast mode');
+    }
+
+    $manager = PatchManager::fromConfigFile($config);
+
+    $manager->setForceRevert(isset($flags['--force']));
+
+    $mode = isset($flags['--fast']) ? \Isekai\Patcher\CompileMode::FAST : (isset($flags['--full']) ? \Isekai\Patcher\CompileMode::FULL : null);
+    
+    $result = match ($command) {
+        'scan' => $manager->scan($package ?? null),
+        'compile' => $manager->compile(isset($flags['--dry-run']), isset($flags['--diff']), $mode),
+        'status' => $manager->status(),
+        'verify' => $manager->verify(),
+        'rebuild-index' => $manager->rebuildIndex(),
+        'revert' => isset($flags['--all']) ? $manager->revertAll() : $manager->revert($pos[1] ?? throw new InvalidArgumentException('Specify ID, package or --all')),
+        default => throw new InvalidArgumentException('Expected scan, compile, status, verify, revert or rebuild-index')
+    };
+
+    if ($outputJson) {
+        echo json_encode($result, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), "\n";
+    } else {
+        if (isset($result['expressions'])) {
+            echo json_encode($result['expressions'], JSON_UNESCAPED_SLASHES), "\n";
+        }
+
+        foreach ($result['files'] as $path => $entry) {
+            echo "[{$entry['action']}] $path\n", $entry['diff'] ?? '';
+
+            if (isset($entry['error'])) {
+                echo $entry['error'], PHP_EOL;
+            }
+
+            foreach ($entry['removed'] as $id) {
+                echo "  - $id\n";
+            }
+
+            foreach ($entry['installed'] as $id) {
+                echo "  $id\n";
+            }
+        }
+    }
+} catch (Throwable $e) {
+    if ($outputJson) {
+        echo json_encode(['error' => $e->getMessage()], JSON_INVALID_UTF8_SUBSTITUTE), "\n";
+    } else {
+        fwrite(STDERR, $e->getMessage() . "\n");
+    }
+    exit(1);
+}
