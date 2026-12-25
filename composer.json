@@ -1,5 +1,5 @@
 {
-    "name": "hyperzlib/isekai-source-patcher",
+    "name": "hyperzlib/isekai-php-source-patcher",
     "description": "PHP source patcher with marker-based updates, AST snippets and file injection",
     "type": "library",
     "authors": [
